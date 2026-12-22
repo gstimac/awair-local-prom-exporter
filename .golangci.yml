@@ -1,0 +1,26 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gocritic
+    - gosec
+    - misspell
+    - noctx
+    - revive
+    - unconvert
+    - unparam
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      # Test servers and subprocesses do not need production error handling.
+      - path: _test\.go
+        linters: [errcheck, gosec, noctx]
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

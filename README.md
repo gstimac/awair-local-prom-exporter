@@ -4,7 +4,7 @@ It's a Prometheus Exporter that talks to a local Awair device over its local JSO
 
 ## Installation
 
-Install with the Go CLI or by building from a clone of this repository.
+Install with the Go CLI or by downloading a binary from the Releases page.
 
 ```shell
 $ go install github.com/gstimac/awair-local-prom-exporter@latest
@@ -39,6 +39,16 @@ All metrics are gauges labelled with `device_address`:
 
 Each device is polled independently with a 10 second request timeout. While a device
 is failing, only `awair_climate_up` is exported for it.
+
+### Releasing
+
+Pushing a version tag runs the tests and analysis and, if they all pass, publishes a
+release with binaries for Linux and macOS:
+
+```shell
+$ git tag v0.1.0
+$ git push origin v0.1.0
+```
 
 ### Configure Exporter with Systemd
 

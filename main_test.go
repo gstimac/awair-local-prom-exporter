@@ -59,7 +59,7 @@ func TestPollDeviceFailureRemovesReadings(t *testing.T) {
 		"invalid JSON": func(w http.ResponseWriter, _ *http.Request) {
 			w.Write([]byte("not json"))
 		},
-		"timeout": func(w http.ResponseWriter, r *http.Request) {
+		"timeout": func(_ http.ResponseWriter, r *http.Request) {
 			select {
 			case <-r.Context().Done():
 			case <-time.After(time.Second):
