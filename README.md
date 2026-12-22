@@ -4,10 +4,10 @@ It's a Prometheus Exporter that talks to a local Awair device over its local JSO
 
 ## Installation
 
-Install with the Go CLI or by downloading a precompiled binary from the Releases page.
+Install with the Go CLI or by building from a clone of this repository.
 
 ```shell
-$ go install github.com/ericvolp12/awair-local-prom-exporter@v0.0.4
+$ go install github.com/gstimac/awair-local-prom-exporter@latest
 ```
 
 Run the binary with default arguments or provide your own:
@@ -20,10 +20,25 @@ Usage of awair-local-prom-exporter:
   -listen string
         Listen address (default "0.0.0.0")
   -poll_frequency string
-        Time (seconds) to wait between polling devices (default "30s")
+        Time to wait between polling a device, as a duration with a unit (e.g. 30s, 1m) (default "30s")
   -port uint
         Listen port number (default 2112)
 ```
+
+### Metrics
+
+All metrics are gauges labelled with `device_address`:
+
+- `awair_climate_up`: 1 if the last poll succeeded, 0 if it failed
+- `awair_climate_score`
+- `awair_climate_temp_c`
+- `awair_climate_relative_humidity`
+- `awair_climate_co2_ppm`
+- `awair_climate_voc_ppb`
+- `awair_climate_pm25_ug_m3`
+
+Each device is polled independently with a 10 second request timeout. While a device
+is failing, only `awair_climate_up` is exported for it.
 
 ### Configure Exporter with Systemd
 
@@ -33,7 +48,7 @@ Configure a Systemd Unit to run the exporter:
 $ sudo cat << EOF > /etc/systemd/system/prometheus-awair-exporter.service
 [Unit]
 Description=Prometheus exporter for Awair Air Sensors
-Documentation=https://github.com/ericvolp12/awair-local-prom-exporter
+Documentation=https://github.com/gstimac/awair-local-prom-exporter
 
 [Service]
 Restart=always
