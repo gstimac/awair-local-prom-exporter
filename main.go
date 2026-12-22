@@ -1,6 +1,9 @@
+// Command awair-local-prom-exporter exports readings from the local API of Awair
+// air quality sensors as Prometheus metrics.
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -97,7 +100,8 @@ func main() {
 
 	app.Logger.Infof("Awair Poller started on (%+v) polling Awair Devices at (%+v) every (%+v)", listenString, app.AwairAddresses, app.TimeBetweenChecks)
 
-	err = http.ListenAndServe(listenString, nil)
+	server := &http.Server{Addr: listenString, ReadHeaderTimeout: requestTimeout}
+	err = server.ListenAndServe()
 	if err != nil {
 		app.Logger.Fatalf("Failed to start server: %+v", err)
 	}
@@ -220,7 +224,12 @@ func (app *App) pollDevice(awairAddress string) {
 func (app *App) getAwairData(awairAddress string) (AwairStats, error) {
 	awairStats := AwairStats{}
 
-	resp, err := app.Client.Get(awairAddress)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, awairAddress, nil)
+	if err != nil {
+		return awairStats, fmt.Errorf("invalid address: %w", err)
+	}
+
+	resp, err := app.Client.Do(req)
 	if err != nil {
 		return awairStats, fmt.Errorf("GET failed: %w", err)
 	}
