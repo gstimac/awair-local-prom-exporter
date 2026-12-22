@@ -166,7 +166,17 @@ jobs:
           docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 "${tags[@]}" --push .
 
           echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          helm push chart/*.tgz "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts"
+          # GHCR can answer "not found" when Helm tags a manifest it has just accepted.
+          # Retry with the same archive, which has the same digest every time.
+          pushed=false
+          for attempt in 1 2 3 4 5; do
+            if helm push chart/*.tgz "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts"; then
+              pushed=true
+              break
+            fi
+            sleep $((attempt * 10))
+          done
+          [[ $pushed == true ]]
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
