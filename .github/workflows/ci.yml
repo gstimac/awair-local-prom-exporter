@@ -56,6 +56,10 @@ jobs:
           version: v2.16.0
       - name: actionlint
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: shellcheck
+        run: shellcheck test/*.sh
+      - name: helm lint
+        run: helm lint --strict charts/awair-local-prom-exporter --set 'devices={http://192.0.2.1/air-data/latest}'
 
   vulncheck:
     name: Known vulnerabilities
@@ -118,20 +122,56 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  integration:
+    name: Integration (image and chart on Kubernetes)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run integration test
+        run: test/integration.sh
+
   release:
     name: Publish release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [test, fuzz, lint, vulncheck, codeql, build]
+    needs: [test, fuzz, lint, vulncheck, codeql, build, integration]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: binaries
           path: dist
+      - name: Publish image and chart
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#v}
+          if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "tag $TAG is not of the form v1.2.3" >&2
+            exit 1
+          fi
+          # Package first, so that a bad chart stops the release before anything is pushed.
+          helm package charts/awair-local-prom-exporter \
+            --version "$version" --app-version "$version" --destination chart
+
+          image=ghcr.io/${GITHUB_REPOSITORY,,}
+          tags=(--tag "$image:$version")
+          if [[ $version != *-* ]]; then tags+=(--tag "$image:latest"); fi
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use
+          docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 "${tags[@]}" --push .
+
+          echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          helm push chart/*.tgz "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts"
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        run: |
+          flags=()
+          if [[ $TAG == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${flags[@]}"

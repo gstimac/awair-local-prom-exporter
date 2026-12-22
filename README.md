@@ -40,10 +40,37 @@ All metrics are gauges labelled with `device_address`:
 Each device is polled independently with a 10 second request timeout. While a device
 is failing, only `awair_climate_up` is exported for it.
 
+### Docker
+
+```shell
+$ docker run -d -p 2112:2112 ghcr.io/gstimac/awair-local-prom-exporter:latest \
+    -awair_addresses http://<local_awair_device_address>/air-data/latest
+```
+
+### Kubernetes (Helm)
+
+```shell
+$ helm install awair oci://ghcr.io/gstimac/charts/awair-local-prom-exporter \
+    --set 'devices={http://<local_awair_device_address>/air-data/latest}'
+```
+
+`devices` is the only value you must set. See
+[values.yaml](charts/awair-local-prom-exporter/values.yaml) for the rest, including
+`serviceMonitor.enabled` for the Prometheus Operator.
+
+The image and chart exist once the first release is published. GitHub may create the
+packages as private; change their visibility in the package settings to allow
+anonymous pulls.
+
+### Integration test
+
+`test/integration.sh` builds the image and installs the chart into a temporary cluster
+with a fake device. It needs Docker, kubectl, Helm and kind or k3d.
+
 ### Releasing
 
 Pushing a version tag runs the tests and analysis and, if they all pass, publishes a
-release with binaries for Linux and macOS:
+release with binaries for Linux and macOS, a multi-architecture image and the Helm chart:
 
 ```shell
 $ git tag v0.1.0

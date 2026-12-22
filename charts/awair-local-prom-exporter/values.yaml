@@ -1,0 +1,57 @@
+# Air-data URLs of your Awair devices (required). Enable the Local API in the
+# Awair app, and prefer IP addresses: .local names usually do not resolve in a cluster.
+# devices:
+#   - http://192.168.1.50/air-data/latest
+devices: []
+
+# How often each device is polled, as a duration with a unit.
+pollFrequency: 30s
+
+image:
+  repository: ghcr.io/gstimac/awair-local-prom-exporter
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+service:
+  type: ClusterIP
+  port: 2112
+  annotations: {}
+  # To be discovered by annotation-based scrape configs:
+  #   prometheus.io/scrape: "true"
+  #   prometheus.io/port: "2112"
+
+# Requires the Prometheus Operator CRDs.
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  # Labels your Prometheus uses to select ServiceMonitors, e.g. release: kube-prometheus-stack
+  labels: {}
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 16Mi
+  limits:
+    memory: 64Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

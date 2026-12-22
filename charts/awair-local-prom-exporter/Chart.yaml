@@ -1,0 +1,10 @@
+apiVersion: v2
+name: awair-local-prom-exporter
+description: Prometheus exporter for the local API of Awair air quality sensors
+type: application
+# Both are replaced with the tag's version when a release is published.
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/gstimac/awair-local-prom-exporter
+sources:
+  - https://github.com/gstimac/awair-local-prom-exporter

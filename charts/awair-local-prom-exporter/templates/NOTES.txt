@@ -1,0 +1,8 @@
+Metrics are served at http://{{ include "exporter.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}/metrics
+
+Check them from your machine with:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "exporter.fullname" . }} 2112:{{ .Values.service.port }}
+  curl -s http://127.0.0.1:2112/metrics | grep '^awair'
+
+awair_climate_up is 0 for a device that cannot be reached.

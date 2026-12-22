@@ -1,0 +1,52 @@
+# Serves a fixed reading where an Awair device serves its local API.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fake-awair
+data:
+  latest: >-
+    {"timestamp":"2026-01-01T12:34:56.789Z","score":87,"dew_point":7.6,"temp":21.5,
+    "humid":40.5,"abs_humid":7.7,"co2":600,"co2_est":610,"co2_est_baseline":35000,
+    "voc":120,"voc_baseline":37000,"voc_h2_raw":25,"voc_ethanol_raw":36,"pm25":3,"pm10_est":4}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fake-awair
+spec:
+  selector:
+    matchLabels:
+      app: fake-awair
+  template:
+    metadata:
+      labels:
+        app: fake-awair
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: httpd
+          image: busybox:1.37
+          command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /air-data/latest
+              port: 8080
+          volumeMounts:
+            - name: data
+              mountPath: /www/air-data
+      volumes:
+        - name: data
+          configMap:
+            name: fake-awair
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fake-awair
+spec:
+  selector:
+    app: fake-awair
+  ports:
+    - port: 8080
