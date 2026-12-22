@@ -26,8 +26,13 @@ type App struct {
 	VOCGauge          *prometheus.GaugeVec
 	PM25Gauge         *prometheus.GaugeVec
 	ScoreGauge        *prometheus.GaugeVec
+	UpGauge           *prometheus.GaugeVec
+	Client            *http.Client
 	Logger            *zap.SugaredLogger
 }
+
+// requestTimeout bounds each request so that a hung device is reported as down.
+const requestTimeout = 10 * time.Second
 
 type AwairStats struct {
 	Timestamp      time.Time `json:"timestamp"`
@@ -57,6 +62,7 @@ func main() {
 	sugaredLogger := rawLogger.Sugar()
 
 	app := App{
+		Client: &http.Client{Timeout: requestTimeout},
 		Logger: sugaredLogger,
 	}
 
@@ -64,13 +70,13 @@ func main() {
 	listenAddress := flag.String("listen", "0.0.0.0", "Listen address")
 	listenPort := flag.Uint64("port", 2112, "Listen port number")
 	awairAddresses := flag.String("awair_addresses", "http://localhost/air-data/latest", "Comma-separated list of Awair air-data URLs")
-	pollFrequency := flag.String("poll_frequency", "30s", "Time (seconds) to wait between polling devices")
+	pollFrequency := flag.String("poll_frequency", "30s", "Time to wait between polling a device, as a duration with a unit (e.g. 30s, 1m)")
 
 	flag.Parse()
 
 	app.ListenAddress = *listenAddress
 	app.ListenPort = *listenPort
-	app.AwairAddresses = strings.Split(*awairAddresses, ",")
+	app.AwairAddresses = parseAddresses(*awairAddresses)
 
 	// Parse time duration from poll frequency flag
 	app.TimeBetweenChecks, err = time.ParseDuration(*pollFrequency)
@@ -79,7 +85,7 @@ func main() {
 	}
 
 	// Initialize the Prometheus Gauges
-	app.initializeGauges()
+	app.initializeGauges(prometheus.DefaultRegisterer)
 
 	// Start the metrics recording goroutine
 	app.recordMetrics()
@@ -97,47 +103,67 @@ func main() {
 	}
 }
 
-func (app *App) initializeGauges() {
-	tempGauge := promauto.NewGaugeVec(prometheus.GaugeOpts{
+// parseAddresses splits a comma-separated list, ignoring whitespace and empty entries.
+func parseAddresses(list string) []string {
+	var addresses []string
+	for _, address := range strings.Split(list, ",") {
+		if address = strings.TrimSpace(address); address != "" {
+			addresses = append(addresses, address)
+		}
+	}
+	return addresses
+}
+
+func (app *App) initializeGauges(registerer prometheus.Registerer) {
+	factory := promauto.With(registerer)
+
+	tempGauge := factory.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace: "awair",
 		Subsystem: "climate",
 		Name:      "temp_c",
 		Help:      "The current temperature in C",
 	}, []string{"device_address"})
 
-	humidityGauge := promauto.NewGaugeVec(prometheus.GaugeOpts{
+	humidityGauge := factory.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace: "awair",
 		Subsystem: "climate",
 		Name:      "relative_humidity",
 		Help:      "The current % relative humidity",
 	}, []string{"device_address"})
 
-	co2Gauge := promauto.NewGaugeVec(prometheus.GaugeOpts{
+	co2Gauge := factory.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace: "awair",
 		Subsystem: "climate",
 		Name:      "co2_ppm",
-		Help:      "The current C02 PPM",
+		Help:      "The current CO2 PPM",
 	}, []string{"device_address"})
 
-	vocGauge := promauto.NewGaugeVec(prometheus.GaugeOpts{
+	vocGauge := factory.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace: "awair",
 		Subsystem: "climate",
 		Name:      "voc_ppb",
 		Help:      "The current Volatile Organic Compound reading in parts per billion",
 	}, []string{"device_address"})
 
-	pm25Gauge := promauto.NewGaugeVec(prometheus.GaugeOpts{
+	pm25Gauge := factory.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace: "awair",
 		Subsystem: "climate",
 		Name:      "pm25_ug_m3",
 		Help:      "The current concentration of 2.5 micron particles in micrograms per meter cubed",
 	}, []string{"device_address"})
 
-	scoreGauge := promauto.NewGaugeVec(prometheus.GaugeOpts{
+	scoreGauge := factory.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace: "awair",
 		Subsystem: "climate",
 		Name:      "score",
 		Help:      "The current Awair Score",
+	}, []string{"device_address"})
+
+	upGauge := factory.NewGaugeVec(prometheus.GaugeOpts{
+		Namespace: "awair",
+		Subsystem: "climate",
+		Name:      "up",
+		Help:      "Whether the last poll of the device succeeded (1) or failed (0)",
 	}, []string{"device_address"})
 
 	app.TempGauge = tempGauge
@@ -146,38 +172,39 @@ func (app *App) initializeGauges() {
 	app.VOCGauge = vocGauge
 	app.PM25Gauge = pm25Gauge
 	app.ScoreGauge = scoreGauge
+	app.UpGauge = upGauge
 }
 
+// recordMetrics polls each device in its own goroutine, so that a slow device
+// does not delay the others.
 func (app *App) recordMetrics() {
-	go func() {
-		for {
-			for _, awairAddress := range app.AwairAddresses {
-				app.getAwairData(awairAddress)
+	for _, awairAddress := range app.AwairAddresses {
+		go func(address string) {
+			for {
+				app.pollDevice(address)
+				time.Sleep(app.TimeBetweenChecks)
 			}
-			time.Sleep(app.TimeBetweenChecks)
-		}
-	}()
+		}(awairAddress)
+	}
 }
 
-func (app *App) getAwairData(awairAddress string) {
-	resp, err := http.Get(awairAddress)
+// pollDevice updates the metrics for one device. When the poll fails, the
+// device's readings are removed rather than left at their last values.
+func (app *App) pollDevice(awairAddress string) {
+	awairStats, err := app.getAwairData(awairAddress)
 	if err != nil {
-		app.Logger.Errorf("Failed to GET from configured Awair Address (%+v): %+v", awairAddress, err)
-		return
-	}
-	defer resp.Body.Close()
-
-	body, err := ioutil.ReadAll(resp.Body)
-	if err != nil {
-		app.Logger.Errorf("Failed to read body from Awair GET response: %+v", err)
-		return
-	}
-
-	awairStats := AwairStats{}
-
-	err = json.Unmarshal(body, &awairStats)
-	if err != nil {
-		app.Logger.Errorf("Failed to unmarshal Awair GET body into JSON: %+v", err)
+		app.Logger.Errorf("Failed to poll Awair Address (%+v): %+v", awairAddress, err)
+		app.UpGauge.WithLabelValues(awairAddress).Set(0)
+		for _, gauge := range []*prometheus.GaugeVec{
+			app.TempGauge,
+			app.HumidityGauge,
+			app.Co2Gauge,
+			app.VOCGauge,
+			app.PM25Gauge,
+			app.ScoreGauge,
+		} {
+			gauge.DeleteLabelValues(awairAddress)
+		}
 		return
 	}
 
@@ -186,4 +213,31 @@ func (app *App) getAwairData(awairAddress string) {
 	app.Co2Gauge.WithLabelValues(awairAddress).Set(float64(awairStats.Co2))
 	app.VOCGauge.WithLabelValues(awairAddress).Set(float64(awairStats.Voc))
 	app.PM25Gauge.WithLabelValues(awairAddress).Set(float64(awairStats.Pm25))
+	app.ScoreGauge.WithLabelValues(awairAddress).Set(float64(awairStats.Score))
+	app.UpGauge.WithLabelValues(awairAddress).Set(1)
+}
+
+func (app *App) getAwairData(awairAddress string) (AwairStats, error) {
+	awairStats := AwairStats{}
+
+	resp, err := app.Client.Get(awairAddress)
+	if err != nil {
+		return awairStats, fmt.Errorf("GET failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return awairStats, fmt.Errorf("unexpected response status: %s", resp.Status)
+	}
+
+	body, err := ioutil.ReadAll(resp.Body)
+	if err != nil {
+		return awairStats, fmt.Errorf("reading response body: %w", err)
+	}
+
+	if err := json.Unmarshal(body, &awairStats); err != nil {
+		return awairStats, fmt.Errorf("unmarshaling response JSON: %w", err)
+	}
+
+	return awairStats, nil
 }
