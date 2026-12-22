@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io/ioutil"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -230,7 +230,7 @@ func (app *App) getAwairData(awairAddress string) (AwairStats, error) {
 		return awairStats, fmt.Errorf("unexpected response status: %s", resp.Status)
 	}
 
-	body, err := ioutil.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return awairStats, fmt.Errorf("reading response body: %w", err)
 	}
